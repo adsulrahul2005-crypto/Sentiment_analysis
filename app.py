@@ -23,6 +23,12 @@ MAX_CHARS = 2000
 def analyze(text: str) -> dict:
     """Return label, confidence score and per-class probabilities."""
     features = vectorizer.transform([text])
+
+    # None of the words are in the model's vocabulary (gibberish, symbols,
+    # non-English text...). The model would just return its default guess.
+    if features.nnz == 0:
+        return None
+
     probs = model.predict_proba(features)[0]
     scores = {cls: round(float(p) * 100, 1) for cls, p in zip(CLASSES, probs)}
     label = max(scores, key=scores.get)
@@ -295,10 +301,15 @@ HTML = """
       });
     });
 
+    const btn = document.getElementById('btn');
     document.getElementById('form').addEventListener('submit', () => {
-      const btn = document.getElementById('btn');
       btn.textContent = 'Analyzing…';
       btn.style.opacity = .8;
+    });
+    // Browser back button restores the page from cache; reset the button
+    window.addEventListener('pageshow', () => {
+      btn.textContent = 'Analyze Sentiment';
+      btn.style.opacity = 1;
     });
 
     {% if result %}
@@ -315,7 +326,9 @@ def home():
     result, error, review = None, None, ""
 
     if request.method == "POST":
-        review = (request.form.get("review") or "").strip()
+        # Browsers submit line breaks as \r\n (2 chars) but count them as 1 in
+        # maxlength, so normalise before checking the length.
+        review = (request.form.get("review") or "").replace("\r\n", "\n").strip()
         if not review:
             error = "Please enter a review before analyzing."
         elif len(review) > MAX_CHARS:
@@ -323,7 +336,12 @@ def home():
         else:
             try:
                 result = analyze(review)
-            except Exception as exc:  # keep the page alive on unexpected errors
+                if result is None:
+                    error = (
+                        "I couldn't recognise any words from my vocabulary in that text. "
+                        "Please write a more descriptive review in English."
+                    )
+            except Exception:  # keep the page alive on unexpected errors
                 app.logger.exception("Prediction failed")
                 error = "Something went wrong while analyzing your review. Please try again."
 
