@@ -1,320 +1,233 @@
 import os
 import pickle
 
-from flask import Flask, render_template_string, request
+from flask import Flask, jsonify, render_template_string, request
 
 app = Flask(__name__)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# ---------------------------------------------------------------------------
-# Load model + vectorizer once, when the server starts
-# ---------------------------------------------------------------------------
+# Load model + vectorizer once at startup
 with open(os.path.join(BASE_DIR, "sentiment.pkl"), "rb") as f:
     model = pickle.load(f)
-
 with open(os.path.join(BASE_DIR, "vectorizer.pkl"), "rb") as f:
     vectorizer = pickle.load(f)
 
-CLASSES = [str(c).lower() for c in model.classes_]  # ['negative', 'positive']
-MAX_CHARS = 2000
+CLASSES = [str(c).lower() for c in model.classes_]
 
 
 def analyze(text: str) -> dict:
-    """Return label, confidence score and per-class probabilities."""
-    features = vectorizer.transform([text])
-
-    # None of the words are in the model's vocabulary (gibberish, symbols,
-    # non-English text...). The model would just return its default guess.
-    if features.nnz == 0:
-        return None
-
-    probs = model.predict_proba(features)[0]
-    scores = {cls: round(float(p) * 100, 1) for cls, p in zip(CLASSES, probs)}
+    """Return sentiment label, confidence score and per-class probabilities."""
+    X = vectorizer.transform([text])
+    probs = model.predict_proba(X)[0]
+    scores = {CLASSES[i]: float(probs[i]) for i in range(len(CLASSES))}
     label = max(scores, key=scores.get)
     return {
-        "label": label,
-        "confidence": scores[label],
-        "positive": scores.get("positive", 0.0),
-        "negative": scores.get("negative", 0.0),
+        "sentiment": label,
+        "confidence": round(scores[label] * 100, 2),
+        "positive": round(scores.get("positive", 0) * 100, 2),
+        "negative": round(scores.get("negative", 0) * 100, 2),
     }
 
 
-# ---------------------------------------------------------------------------
-# HTML (kept inside app.py as requested)
-# ---------------------------------------------------------------------------
 HTML = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Review Sentiment Analyzer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --pos: #16a34a;
-      --pos-soft: #dcfce7;
-      --neg: #dc2626;
-      --neg-soft: #fee2e2;
-      --ink: #0f172a;
-      --muted: #64748b;
-      --line: #e2e8f0;
-      --brand: #6366f1;
-      --brand-2: #8b5cf6;
+      --pos: #16c784;
+      --neg: #ef4444;
+      --ink: #1f2937;
+      --muted: #6b7280;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      font-family: 'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif;
       min-height: 100vh;
-      color: var(--ink);
-      background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #db2777 100%);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 32px 16px;
+      padding: 24px;
+      color: var(--ink);
+      background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #db2777 100%);
+      background-attachment: fixed;
     }
     .card {
       width: 100%;
       max-width: 680px;
-      background: #fff;
+      background: rgba(255, 255, 255, 0.97);
       border-radius: 24px;
-      box-shadow: 0 25px 60px rgba(15, 23, 42, .35);
-      overflow: hidden;
+      padding: 40px 36px;
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.3);
     }
-    .header {
-      padding: 36px 36px 28px;
-      text-align: center;
-      background: linear-gradient(180deg, #f5f3ff 0%, #fff 100%);
+    .header { text-align: center; margin-bottom: 28px; }
+    .header .icon { font-size: 46px; }
+    .header h1 {
+      font-size: 28px;
+      font-weight: 700;
+      margin-top: 6px;
+      background: linear-gradient(90deg, #4f46e5, #db2777);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
     }
-    .logo {
-      width: 64px; height: 64px;
-      margin: 0 auto 16px;
-      border-radius: 18px;
-      background: linear-gradient(135deg, var(--brand), var(--brand-2));
-      display: grid; place-items: center;
-      font-size: 32px;
-      box-shadow: 0 10px 25px rgba(99, 102, 241, .4);
-    }
-    h1 { font-size: 28px; font-weight: 800; letter-spacing: -.5px; }
-    .subtitle { margin-top: 8px; color: var(--muted); font-size: 15px; line-height: 1.5; }
-
-    .body { padding: 8px 36px 36px; }
-    label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+    .header p { color: var(--muted); font-size: 14px; margin-top: 6px; }
     textarea {
       width: 100%;
       min-height: 150px;
       resize: vertical;
-      padding: 16px;
-      border: 2px solid var(--line);
-      border-radius: 14px;
-      font: inherit;
+      padding: 16px 18px;
+      font-family: inherit;
       font-size: 15px;
-      line-height: 1.55;
       color: var(--ink);
+      border: 2px solid #e5e7eb;
+      border-radius: 14px;
+      outline: none;
       transition: border-color .2s, box-shadow .2s;
     }
     textarea:focus {
-      outline: none;
-      border-color: var(--brand);
-      box-shadow: 0 0 0 4px rgba(99, 102, 241, .15);
+      border-color: #7c3aed;
+      box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.15);
     }
-    .meta { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--muted); }
-
-    .samples { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .samples span { font-size: 12px; color: var(--muted); font-weight: 600; }
-    .chip {
-      border: 1px solid var(--line);
-      background: #f8fafc;
-      color: #334155;
-      font: inherit;
-      font-size: 12px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      cursor: pointer;
-      transition: all .15s;
-    }
-    .chip:hover { background: #eef2ff; border-color: var(--brand); color: var(--brand); }
-
     .btn {
       width: 100%;
-      margin-top: 20px;
-      padding: 15px;
-      border: 0;
-      border-radius: 14px;
-      font: inherit;
-      font-size: 16px;
-      font-weight: 700;
-      color: #fff;
-      cursor: pointer;
-      background: linear-gradient(135deg, var(--brand), var(--brand-2));
-      box-shadow: 0 10px 25px rgba(99, 102, 241, .35);
-      transition: transform .15s, box-shadow .15s;
-    }
-    .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(99, 102, 241, .45); }
-    .btn:active { transform: translateY(0); }
-
-    .error {
       margin-top: 16px;
+      padding: 15px;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      color: #fff;
+      border: none;
+      border-radius: 14px;
+      cursor: pointer;
+      background: linear-gradient(90deg, #4f46e5, #7c3aed, #db2777);
+      transition: transform .15s, box-shadow .2s;
+    }
+    .btn:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(124, 58, 237, .4); }
+    .btn:active { transform: translateY(0); }
+    .btn:disabled { opacity: .7; cursor: wait; }
+    .error {
+      margin-top: 18px;
       padding: 12px 16px;
       border-radius: 12px;
-      background: var(--neg-soft);
-      color: #991b1b;
+      background: #fef2f2;
+      color: #b91c1c;
       font-size: 14px;
-      font-weight: 500;
     }
-
-    /* ---------- Result ---------- */
     .result {
       margin-top: 28px;
-      padding: 28px;
+      padding: 26px;
       border-radius: 18px;
       text-align: center;
-      animation: pop .45s ease;
+      animation: pop .4s ease;
     }
-    .result.positive { background: var(--pos-soft); border: 1px solid #86efac; }
-    .result.negative { background: var(--neg-soft); border: 1px solid #fca5a5; }
-    @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
-
-    .emoji { font-size: 56px; line-height: 1; }
+    .result.positive { background: #ecfdf5; border: 2px solid var(--pos); }
+    .result.negative { background: #fef2f2; border: 2px solid var(--neg); }
+    @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+    .emoji { font-size: 64px; line-height: 1; }
     .label {
       margin-top: 10px;
-      font-size: 13px;
+      font-size: 26px;
       font-weight: 700;
-      letter-spacing: 2px;
       text-transform: uppercase;
-      color: var(--muted);
+      letter-spacing: 1px;
     }
-    .verdict { font-size: 34px; font-weight: 800; letter-spacing: -.5px; margin-top: 2px; }
-    .positive .verdict { color: var(--pos); }
-    .negative .verdict { color: var(--neg); }
-
-    .score { margin-top: 18px; font-size: 14px; color: var(--muted); font-weight: 500; }
-    .score b { display: block; font-size: 44px; line-height: 1.1; color: var(--ink); font-weight: 800; }
-
-    .bars { margin-top: 26px; text-align: left; }
+    .positive .label { color: #059669; }
+    .negative .label { color: #dc2626; }
+    .conf { margin-top: 4px; font-size: 15px; color: var(--muted); }
+    .conf strong { color: var(--ink); font-size: 18px; }
+    .bars { margin-top: 22px; text-align: left; }
     .bar-row { margin-bottom: 14px; }
-    .bar-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-    .track { height: 12px; background: rgba(15, 23, 42, .08); border-radius: 999px; overflow: hidden; }
-    .fill { height: 100%; width: 0; border-radius: 999px; animation: grow 1s ease forwards; }
-    .fill.pos { background: linear-gradient(90deg, #22c55e, #16a34a); }
-    .fill.neg { background: linear-gradient(90deg, #f87171, #dc2626); }
-    @keyframes grow { to { width: var(--w); } }
-
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .track { height: 12px; background: #e5e7eb; border-radius: 99px; overflow: hidden; }
+    .fill { height: 100%; width: 0; border-radius: 99px; transition: width 1s ease; }
+    .fill.pos { background: linear-gradient(90deg, #34d399, var(--pos)); }
+    .fill.neg { background: linear-gradient(90deg, #f87171, var(--neg)); }
     .quote {
-      margin-top: 22px;
-      padding: 14px 16px;
+      margin-top: 18px;
+      padding: 12px 16px;
       background: rgba(255, 255, 255, .7);
-      border-radius: 12px;
-      font-size: 14px;
-      color: #475569;
-      text-align: left;
+      border-radius: 10px;
+      font-size: 13px;
       font-style: italic;
+      color: var(--muted);
+      text-align: left;
       word-break: break-word;
     }
-    .footer { text-align: center; padding: 0 36px 28px; font-size: 12px; color: var(--muted); }
-
-    @media (max-width: 520px) {
-      .header { padding: 28px 20px 20px; }
-      .body { padding: 8px 20px 28px; }
-      h1 { font-size: 23px; }
-      .verdict { font-size: 28px; }
+    footer { margin-top: 24px; text-align: center; font-size: 12px; color: #9ca3af; }
+    @media (max-width: 480px) {
+      .card { padding: 28px 20px; }
+      .header h1 { font-size: 23px; }
     }
   </style>
 </head>
 <body>
-  <main class="card">
-    <section class="header">
-      <div class="logo">💬</div>
+  <div class="card">
+    <div class="header">
+      <div class="icon">💬</div>
       <h1>Review Sentiment Analyzer</h1>
-      <p class="subtitle">Paste any customer review and instantly find out whether it sounds positive or negative.</p>
-    </section>
+      <p>Paste a review and find out if it's positive or negative.</p>
+    </div>
 
-    <section class="body">
-      <form method="POST" action="/" id="form">
-        <label for="review">Your review</label>
-        <textarea id="review" name="review" maxlength="{{ max_chars }}"
-                  placeholder="e.g. The product quality is fantastic and delivery was super fast!"
-                  required>{{ review or '' }}</textarea>
-        <div class="meta">
-          <span>Tip: longer, more descriptive reviews give more reliable scores.</span>
-          <span><span id="count">0</span> / {{ max_chars }}</span>
-        </div>
+    <form method="POST" action="/" id="form">
+      <textarea name="review" placeholder="Type or paste your review here..." required>{{ review or '' }}</textarea>
+      <button class="btn" type="submit" id="btn">Analyze Sentiment</button>
+    </form>
 
-        <div class="samples">
-          <span>Try:</span>
-          <button type="button" class="chip" data-text="Absolutely loved it! Great quality, fast delivery and worth every penny.">😍 Positive sample</button>
-          <button type="button" class="chip" data-text="Terrible experience. The product broke in two days and customer support was useless.">😡 Negative sample</button>
-        </div>
-
-        <button type="submit" class="btn" id="btn">Analyze Sentiment</button>
-      </form>
-
-      {% if error %}
-        <div class="error">⚠️ {{ error }}</div>
-      {% endif %}
-
-      {% if result %}
-        <div class="result {{ result.label }}">
-          <div class="emoji">{{ '😊' if result.label == 'positive' else '😞' }}</div>
-          <div class="label">Detected sentiment</div>
-          <div class="verdict">{{ result.label | capitalize }}</div>
-
-          <div class="score">
-            Confidence score
-            <b>{{ result.confidence }}%</b>
-          </div>
-
-          <div class="bars">
-            <div class="bar-row">
-              <div class="bar-head"><span>👍 Positive</span><span>{{ result.positive }}%</span></div>
-              <div class="track"><div class="fill pos" style="--w: {{ result.positive }}%"></div></div>
-            </div>
-            <div class="bar-row">
-              <div class="bar-head"><span>👎 Negative</span><span>{{ result.negative }}%</span></div>
-              <div class="track"><div class="fill neg" style="--w: {{ result.negative }}%"></div></div>
-            </div>
-          </div>
-
-          <div class="quote">“{{ review }}”</div>
-        </div>
-      {% endif %}
-    </section>
-
-    <div class="footer">Powered by TF-IDF + Multinomial Naive Bayes · Built with Flask</div>
-  </main>
-
-  <script>
-    const ta = document.getElementById('review');
-    const count = document.getElementById('count');
-    const update = () => count.textContent = ta.value.length;
-    ta.addEventListener('input', update);
-    update();
-
-    document.querySelectorAll('.chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        ta.value = chip.dataset.text;
-        update();
-        ta.focus();
-      });
-    });
-
-    const btn = document.getElementById('btn');
-    document.getElementById('form').addEventListener('submit', () => {
-      btn.textContent = 'Analyzing…';
-      btn.style.opacity = .8;
-    });
-    // Browser back button restores the page from cache; reset the button
-    window.addEventListener('pageshow', () => {
-      btn.textContent = 'Analyze Sentiment';
-      btn.style.opacity = 1;
-    });
+    {% if error %}
+      <div class="error">⚠️ {{ error }}</div>
+    {% endif %}
 
     {% if result %}
-    document.querySelector('.result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      <div class="result {{ result.sentiment }}">
+        <div class="emoji">{{ '😊' if result.sentiment == 'positive' else '😞' }}</div>
+        <div class="label">{{ result.sentiment }}</div>
+        <div class="conf">Confidence score: <strong>{{ result.confidence }}%</strong></div>
+
+        <div class="bars">
+          <div class="bar-row">
+            <div class="bar-head"><span>👍 Positive</span><span>{{ result.positive }}%</span></div>
+            <div class="track"><div class="fill pos" data-w="{{ result.positive }}"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-head"><span>👎 Negative</span><span>{{ result.negative }}%</span></div>
+            <div class="track"><div class="fill neg" data-w="{{ result.negative }}"></div></div>
+          </div>
+        </div>
+
+        <div class="quote">“{{ review[:300] }}{{ '…' if review|length > 300 else '' }}”</div>
+      </div>
     {% endif %}
+
+    <footer>Powered by TF-IDF + Multinomial Naive Bayes</footer>
+  </div>
+
+  <script>
+    // Animate probability bars
+    window.addEventListener('load', function () {
+      document.querySelectorAll('.fill').forEach(function (el) {
+        setTimeout(function () { el.style.width = el.dataset.w + '%'; }, 100);
+      });
+      var r = document.querySelector('.result');
+      if (r) r.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    document.getElementById('form').addEventListener('submit', function () {
+      var b = document.getElementById('btn');
+      b.disabled = true;
+      b.textContent = 'Analyzing...';
+    });
   </script>
 </body>
 </html>
@@ -322,37 +235,32 @@ HTML = """
 
 
 @app.route("/", methods=["GET", "POST"])
-def home():
+def index():
     result, error, review = None, None, ""
-
     if request.method == "POST":
-        # Browsers submit line breaks as \r\n (2 chars) but count them as 1 in
-        # maxlength, so normalise before checking the length.
-        review = (request.form.get("review") or "").replace("\r\n", "\n").strip()
+        review = request.form.get("review", "").strip()
         if not review:
-            error = "Please enter a review before analyzing."
-        elif len(review) > MAX_CHARS:
-            error = f"Review is too long. Please keep it under {MAX_CHARS} characters."
+            error = "Please enter a review first."
+        elif len(review) > 5000:
+            error = "Review is too long (max 5000 characters)."
         else:
-            try:
-                result = analyze(review)
-                if result is None:
-                    error = (
-                        "I couldn't recognise any words from my vocabulary in that text. "
-                        "Please write a more descriptive review in English."
-                    )
-            except Exception:  # keep the page alive on unexpected errors
-                app.logger.exception("Prediction failed")
-                error = "Something went wrong while analyzing your review. Please try again."
+            result = analyze(review)
+    return render_template_string(HTML, result=result, error=error, review=review)
 
-    return render_template_string(
-        HTML, result=result, error=error, review=review, max_chars=MAX_CHARS
-    )
+
+@app.route("/predict", methods=["POST"])
+def predict_api():
+    """JSON API: POST {"review": "text"} -> sentiment + scores."""
+    data = request.get_json(silent=True) or {}
+    review = (data.get("review") or "").strip()
+    if not review:
+        return jsonify({"error": "Field 'review' is required."}), 400
+    return jsonify(analyze(review))
 
 
 @app.route("/health")
 def health():
-    return {"status": "ok"}
+    return jsonify({"status": "ok"})
 
 
 if __name__ == "__main__":
